@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
+from sqlalchemy import text
 
 from app.core.config import settings
 from app.core.database import Base, SessionLocal, engine
@@ -51,16 +52,31 @@ def ensure_db_initialized() -> None:
         if _db_initialized:
             return
         os.makedirs(settings.effective_upload_dir, exist_ok=True)
-        Base.metadata.create_all(bind=engine)
-        db = SessionLocal()
         try:
-            seed_database(db)
-            _db_initialized = True
-            logger.info("Database schema verified and seeded successfully.")
+            with engine.connect() as conn:
+                exists = conn.execute(text("SELECT to_regclass('public.users')")).scalar()
+                if exists:
+                    has_users = conn.execute(text("SELECT 1 FROM users LIMIT 1")).first()
+                    if has_users:
+                        _db_initialized = True
+                        return
+                # Serialize concurrent serverless cold-start schema/seed initialization
+                conn.execute(text("SELECT pg_advisory_lock(984512)"))
+                conn.commit()
+                try:
+                    Base.metadata.create_all(bind=engine)
+                    db = SessionLocal()
+                    try:
+                        seed_database(db)
+                        _db_initialized = True
+                        logger.info("Database schema verified and seeded successfully.")
+                    finally:
+                        db.close()
+                finally:
+                    conn.execute(text("SELECT pg_advisory_unlock(984512)"))
+                    conn.commit()
         except Exception as exc:
             logger.error("Startup seed error: %s", exc)
-        finally:
-            db.close()
 
 
 @asynccontextmanager

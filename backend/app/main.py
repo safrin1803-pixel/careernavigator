@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 import logging
 import os
+import threading
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,7 +10,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from app.core.config import settings
-from app.core.database import SessionLocal
+from app.core.database import Base, SessionLocal, engine
 from app.core.rate_limit import limiter
 from app.services.seed_service import seed_database
 from app.api.v1 import (
@@ -37,18 +38,35 @@ logging.basicConfig(
 logger = logging.getLogger("careernavigator")
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
-    if settings.ENVIRONMENT != "test":
+_db_init_lock = threading.Lock()
+_db_initialized = False
+
+
+def ensure_db_initialized() -> None:
+    """Ensure tables exist and initial catalog/demo records are seeded once."""
+    global _db_initialized
+    if _db_initialized or settings.ENVIRONMENT == "test":
+        return
+    with _db_init_lock:
+        if _db_initialized:
+            return
+        os.makedirs(settings.effective_upload_dir, exist_ok=True)
+        Base.metadata.create_all(bind=engine)
         db = SessionLocal()
         try:
             seed_database(db)
-            logger.info("Database seeded / verified successfully.")
+            _db_initialized = True
+            logger.info("Database schema verified and seeded successfully.")
         except Exception as exc:
             logger.error("Startup seed error: %s", exc)
         finally:
             db.close()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    os.makedirs(settings.effective_upload_dir, exist_ok=True)
+    ensure_db_initialized()
     yield
 
 
@@ -72,6 +90,13 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Accept"],
 )
+
+
+@app.middleware("http")
+async def init_db_on_cold_start(request: Request, call_next):
+    if not _db_initialized:
+        ensure_db_initialized()
+    return await call_next(request)
 
 
 @app.exception_handler(Exception)

@@ -77,9 +77,9 @@ async def analyze_ats(
                 detail=f"Could not extract readable text from file: {exc}",
             )
 
-        os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
+        os.makedirs(settings.effective_upload_dir, exist_ok=True)
         safe_filename = f"{current_user.id}_{uuid.uuid4().hex}{ext}"
-        stored_path = os.path.join(settings.UPLOAD_DIR, safe_filename)
+        stored_path = os.path.join(settings.effective_upload_dir, safe_filename)
         with open(stored_path, "wb") as out_f:
             out_f.write(raw_bytes)
         file_name = os.path.basename(file.filename)

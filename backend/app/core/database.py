@@ -1,3 +1,5 @@
+import os
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 from sqlalchemy.pool import NullPool
@@ -8,8 +10,13 @@ from app.core.config import settings
 def _build_engine():
     url = settings.normalized_database_url
     kwargs = {"pool_pre_ping": True}
-    # For serverless / Supabase transaction pooling compatibility if configured
-    if "pooler.supabase.com" in url or settings.ENVIRONMENT == "test":
+    # For serverless / Neon / Supabase transaction pooling compatibility
+    if (
+        os.environ.get("VERCEL")
+        or "-pooler" in url
+        or "pooler.supabase.com" in url
+        or settings.ENVIRONMENT == "test"
+    ):
         kwargs["poolclass"] = NullPool
     else:
         kwargs["pool_size"] = 5

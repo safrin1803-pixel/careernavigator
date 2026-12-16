@@ -1,4 +1,5 @@
 from functools import lru_cache
+import os
 from typing import List
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -39,8 +40,14 @@ class Settings(BaseSettings):
         return origins or ["http://localhost:5173"]
 
     @property
+    def effective_upload_dir(self) -> str:
+        if os.environ.get("VERCEL") and not self.UPLOAD_DIR.startswith("/tmp"):
+            return "/tmp/uploads"
+        return self.UPLOAD_DIR
+
+    @property
     def normalized_database_url(self) -> str:
-        url = self.DATABASE_URL
+        url = self.DATABASE_URL or os.environ.get("POSTGRES_URL", "")
         if url.startswith("postgres://"):
             url = url.replace("postgres://", "postgresql+psycopg://", 1)
         elif url.startswith("postgresql://") and "+psycopg" not in url:
